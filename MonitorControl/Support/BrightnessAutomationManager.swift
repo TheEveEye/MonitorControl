@@ -129,34 +129,42 @@ final class BrightnessAutomationManager {
     }
 
     let now = Date()
-    guard let next = enabledAutomations.compactMap({ automation -> (Date, String)? in
+    let runs = enabledAutomations.compactMap { automation -> (Date, String)? in
       guard let date = self.nextRunDate(for: automation, after: now) else {
         return nil
       }
       return (date, automation.id)
-    }).min(by: { $0.0 < $1.0 }) else {
+    }
+    guard let next = runs.map(\.0).min() else {
       return
     }
+    let automationIDs = runs.filter { $0.0 == next }.map(\.1)
 
-    let timer = Timer(timeInterval: max(0.1, next.0.timeIntervalSince(now)), repeats: false) { [weak self] _ in
-      self?.timerFired(automationID: next.1)
+    let timer = Timer(timeInterval: max(0.1, next.timeIntervalSince(now)), repeats: false) { [weak self] _ in
+      self?.timerFired(automationIDs: automationIDs)
     }
     RunLoop.main.add(timer, forMode: .common)
     self.timer = timer
   }
 
-  private func timerFired(automationID: String) {
+  private func timerFired(automationIDs: [String]) {
     defer {
       self.scheduleNextRun()
     }
     guard app.sleepID == 0, app.reconfigureID == 0 else {
       return
     }
-    guard let index = self.automations.firstIndex(where: { $0.id == automationID }), self.automations[index].isEnabled else {
-      return
+    var changed = false
+    for automationID in automationIDs {
+      guard let index = self.automations.firstIndex(where: { $0.id == automationID }), self.automations[index].isEnabled else {
+        continue
+      }
+      if self.apply(self.automations[index]) {
+        self.automations[index].lastRunDate = Date()
+        changed = true
+      }
     }
-    if self.apply(self.automations[index]) {
-      self.automations[index].lastRunDate = Date()
+    if changed {
       self.save()
     }
   }
